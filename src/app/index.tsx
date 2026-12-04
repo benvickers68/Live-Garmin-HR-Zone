@@ -1,98 +1,436 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { useKeepAwake } from 'expo-keep-awake';
+import { useIsFocused } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { useState } from 'react';
+import {
+  Linking,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { getZoneIndex, getZoneStart, ZONES } from '@/constants/zones';
+import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate';
+import { useMaxHeartRate } from '@/hooks/use-max-heart-rate';
+import type { ConnectionStatus } from '@/lib/heart-rate-connection';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+const RESTING = { name: 'Below Zone 1', color: '#101214', textColor: '#FFFFFF' };
+
+const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
+  idle: {
+    title: 'Ready to connect',
+    hint: 'Turn on Broadcast Heart Rate on your watch, then tap Connect.',
+  },
+  scanning: {
+    title: 'Searching…',
+    hint: 'Your watch appears here once Broadcast Heart Rate is on.',
+  },
+  connecting: { title: 'Connecting…', hint: 'Keep your watch close to the phone.' },
+  connected: { title: 'Waiting for heart rate', hint: 'Check your watch is snug on your wrist.' },
+  reconnecting: {
+    title: 'Reconnecting…',
+    hint: 'Check your watch is nearby and still broadcasting.',
+  },
+  'bluetooth-off': { title: 'Bluetooth is off', hint: 'Turn it on to continue.' },
+  'location-off': {
+    title: 'Location is off',
+    hint: 'This version of Android needs it on to find Bluetooth devices.',
+  },
+  denied: { title: 'Bluetooth access needed', hint: 'Allow it in Settings, then tap Connect.' },
+  unsupported: {
+    title: 'Bluetooth unavailable',
+    hint: 'Use a development build on a real phone. Demo mode works anywhere.',
+  },
+};
+
+function formatTime(totalSeconds: number) {
+  const seconds = Math.floor(totalSeconds);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = String(seconds % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+
+function Button({
+  label,
+  onPress,
+  selected = false,
+  accessibilityLabel,
+}: {
+  label: string;
+  onPress: () => void;
+  selected?: boolean;
+  accessibilityLabel?: string;
+}) {
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.button,
+        selected && styles.buttonSelected,
+        pressed && styles.pressed,
+      ]}>
+      <Text style={[styles.buttonText, selected && styles.buttonTextSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothHeartRate> }) {
+  const { title, hint } = STATUS_TEXT[monitor.status];
+  const canChoose = monitor.status === 'scanning' || monitor.status === 'reconnecting';
+
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.panelTitle}>{title}</Text>
+      <Text style={styles.panelHint}>{hint}</Text>
+      {canChoose &&
+        monitor.devices.map((device) => (
+          <Button
+            key={device.id}
+            label={device.name}
+            onPress={() => monitor.selectDevice(device.id)}
+          />
+        ))}
+      {monitor.status === 'denied' && (
+        <Button label="Open Settings" onPress={() => Linking.openSettings()} />
+      )}
+      {monitor.active ? (
+        <Button label="Cancel" onPress={monitor.stop} />
+      ) : (
+        <Button label="Connect" selected onPress={monitor.start} />
+      )}
+    </View>
+  );
+}
+
+function ZoneSummary({
+  secondsByBpm,
+  maxHr,
+  zoneIndex,
+}: {
+  secondsByBpm: Record<number, number>;
+  maxHr: number;
+  zoneIndex: number;
+}) {
+  const totals = ZONES.map(() => 0);
+  for (const [bpm, seconds] of Object.entries(secondsByBpm)) {
+    const index = getZoneIndex(Number(bpm), maxHr);
+    if (index >= 0) totals[index] += seconds;
+  }
+
+  return (
+    <View style={styles.summary}>
+      <View style={styles.summaryBar}>
+        {ZONES.map((zone, i) => (
+          <View key={zone.name} style={{ flex: totals[i], backgroundColor: zone.color }} />
+        ))}
+      </View>
+      <View style={styles.summaryRow}>
+        {ZONES.map((zone, i) => (
+          <View
+            key={zone.name}
+            accessible
+            accessibilityLabel={`Zone ${i + 1}, ${formatTime(totals[i])}`}
+            style={[styles.summaryCell, i === zoneIndex && styles.summaryCellActive]}>
+            <View style={[styles.summarySwatch, { backgroundColor: zone.color }]} />
+            <Text style={styles.summaryLabel}>Z{i + 1}</Text>
+            <Text style={styles.summaryTime} numberOfLines={1} adjustsFontSizeToFit>
+              {formatTime(totals[i])}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
   );
 }
 
 export default function HomeScreen() {
+  useKeepAwake();
+
+  const isFocused = useIsFocused();
+  const { width, height } = useWindowDimensions();
+  const [maxHr, setMaxHr] = useMaxHeartRate();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const monitor = useBluetoothHeartRate();
+  const demo = useDemoHeartRate(maxHr);
+
+  // The watch keeps recording in the background while the demo is showing.
+  const source = demo.active ? demo : monitor;
+  const { bpm } = source;
+  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, maxHr);
+  const zone = zoneIndex >= 0 ? ZONES[zoneIndex] : RESTING;
+  const textColor = { color: zone.textColor };
+  // Sized so three digits fill the width between the side paddings.
+  const bpmSize = Math.min((width - Spacing.three * 2) * 0.48, height * 0.32);
+
   return (
-    <ThemedView style={styles.container}>
+    <Animated.View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: zone.color,
+          transitionProperty: 'backgroundColor',
+          transitionDuration: 600,
+        },
+      ]}>
+      {isFocused && <StatusBar style={zone.textColor === '#000000' ? 'dark' : 'light'} />}
       <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
+        <View style={styles.toolbar}>
+          <Button
+            label={demo.active ? 'Demo on' : 'Demo'}
+            selected={demo.active}
+            onPress={demo.toggle}
           />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
+          <Button
+            label={`Max ${maxHr}`}
+            accessibilityLabel={`Settings. Max heart rate ${maxHr}`}
+            onPress={() => setSettingsOpen(true)}
           />
-        </ThemedView>
+        </View>
 
-        {Platform.OS === 'web' && <WebBadge />}
+        <View style={styles.center}>
+          {bpm === null ? (
+            <ConnectionPanel monitor={monitor} />
+          ) : (
+            <>
+              <View style={[styles.badge, { backgroundColor: zone.textColor }]}>
+                <Text style={[styles.badgeText, { color: zone.color }]}>
+                  {zoneIndex >= 0 ? `ZONE ${zoneIndex + 1} · ${zone.name}` : zone.name}
+                </Text>
+              </View>
+              <Text
+                accessibilityLabel={`${bpm} beats per minute`}
+                allowFontScaling={false}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[styles.bpm, textColor, { fontSize: bpmSize, lineHeight: bpmSize * 1.1 }]}>
+                {bpm}
+              </Text>
+              <Text style={[styles.bpmUnit, textColor]}>BPM</Text>
+              <Text style={[styles.percent, textColor]}>
+                {Math.floor((bpm * 100) / maxHr)}% of max
+              </Text>
+            </>
+          )}
+        </View>
+
+        <ZoneSummary secondsByBpm={source.secondsByBpm} maxHr={maxHr} zoneIndex={zoneIndex} />
       </SafeAreaView>
-    </ThemedView>
+
+      <Modal
+        visible={settingsOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSettingsOpen(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.panelHint}>Max heart rate</Text>
+            <Text style={styles.modalValue}>{maxHr}</Text>
+            <View style={styles.modalRow}>
+              {[-5, -1, 1, 5].map((step) => (
+                <Button
+                  key={step}
+                  label={step > 0 ? `+${step}` : `−${-step}`}
+                  accessibilityLabel={`${step > 0 ? 'Increase' : 'Decrease'} by ${Math.abs(step)}`}
+                  onPress={() => setMaxHr(maxHr + step)}
+                />
+              ))}
+            </View>
+            <View style={styles.modalZones}>
+              {ZONES.map((z, i) => (
+                <View key={z.name} style={styles.modalZone}>
+                  <View style={[styles.summarySwatch, { backgroundColor: z.color }]} />
+                  <Text style={styles.modalZoneName}>{z.name}</Text>
+                  <Text style={styles.summaryTime}>
+                    {getZoneStart(i, maxHr)}–
+                    {i === ZONES.length - 1 ? maxHr : getZoneStart(i + 1, maxHr) - 1}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <Button label="Reset time in zone" onPress={source.reset} />
+            {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
+            <Button label="Done" selected onPress={() => setSettingsOpen(false)} />
+          </View>
+        </View>
+      </Modal>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
   },
   safeArea: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
+    width: '100%',
     maxWidth: MaxContentWidth,
+    alignSelf: 'center',
+    paddingHorizontal: Spacing.three,
+    // The web tab bar floats over the top of the page.
+    paddingTop: Platform.OS === 'web' ? Spacing.six + Spacing.three : Spacing.two,
+    paddingBottom: BottomTabInset + Spacing.three,
   },
-  heroSection: {
+  toolbar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  button: {
+    minHeight: 48,
+    paddingHorizontal: Spacing.three,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    backgroundColor: '#2A2D31',
   },
-  title: {
+  buttonSelected: {
+    backgroundColor: '#FFFFFF',
+  },
+  buttonText: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  buttonTextSelected: {
+    color: '#000000',
+  },
+  pressed: {
+    opacity: 0.7,
+  },
+  center: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badge: {
+    paddingHorizontal: Spacing.four,
+    paddingVertical: Spacing.two,
+    borderRadius: 32,
+  },
+  badgeText: {
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  bpm: {
+    fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  bpmUnit: {
+    fontSize: 24,
+    fontWeight: '800',
+  },
+  percent: {
+    marginTop: Spacing.two,
+    fontSize: 36,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  panel: {
+    alignSelf: 'stretch',
+    gap: Spacing.three,
+  },
+  panelTitle: {
+    color: '#FFFFFF',
+    fontSize: 34,
+    fontWeight: '800',
     textAlign: 'center',
   },
-  code: {
-    textTransform: 'uppercase',
+  panelHint: {
+    color: '#D5D8DC',
+    fontSize: 18,
+    textAlign: 'center',
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
+  summary: {
+    padding: Spacing.three,
+    gap: Spacing.two,
     borderRadius: Spacing.four,
+    backgroundColor: '#000000',
+  },
+  summaryBar: {
+    height: 16,
+    flexDirection: 'row',
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#2A2D31',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+  },
+  summaryCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: Spacing.half,
+    paddingVertical: Spacing.two,
+    borderRadius: Spacing.two,
+  },
+  summaryCellActive: {
+    backgroundColor: '#2A2D31',
+  },
+  summarySwatch: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+  },
+  summaryLabel: {
+    color: '#D5D8DC',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  summaryTime: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  modalBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    padding: Spacing.four,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignSelf: 'center',
+    gap: Spacing.three,
+    padding: Spacing.four,
+    borderRadius: Spacing.four,
+    backgroundColor: '#101214',
+  },
+  modalValue: {
+    color: '#FFFFFF',
+    fontSize: 72,
+    fontWeight: '900',
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+  },
+  modalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  modalZones: {
+    gap: Spacing.two,
+  },
+  modalZone: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  modalZoneName: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 17,
   },
 });

@@ -56,34 +56,36 @@ export function useBluetoothHeartRate() {
   const [devices, setDevices] = useState<HeartRateDevice[]>([]);
   const connection = useRef<HeartRateConnection | null>(null);
 
-  useEffect(() => {
-    if (!active) return;
-    const current = openHeartRateConnection({
-      onStatus: (next) => {
-        setStatus(next);
-        if (next === 'denied' || next === 'unsupported') setActive(false);
-      },
-      onDeviceFound: (device) =>
-        setDevices((list) => (list.some((d) => d.id === device.id) ? list : [...list, device])),
-      onHeartRate: record,
-    });
-    connection.current = current;
-    return () => current.close();
-  }, [active, record]);
+  useEffect(() => () => connection.current?.close(), []);
+
+  function stop() {
+    connection.current?.close();
+    connection.current = null;
+    setActive(false);
+    setStatus('idle');
+  }
 
   return {
     ...session,
     active,
     status,
     devices,
+    // Opened from the tap itself: browsers only show their Bluetooth picker in response to one.
     start: () => {
+      connection.current?.close();
       setDevices([]);
       setActive(true);
+      connection.current = openHeartRateConnection({
+        onStatus: (next) => {
+          setStatus(next);
+          if (next === 'idle' || next === 'denied' || next === 'unsupported') setActive(false);
+        },
+        onDeviceFound: (device) =>
+          setDevices((list) => (list.some((d) => d.id === device.id) ? list : [...list, device])),
+        onHeartRate: record,
+      });
     },
-    stop: () => {
-      setActive(false);
-      setStatus('idle');
-    },
+    stop,
     selectDevice: (id: string) => connection.current?.connect(id),
   };
 }

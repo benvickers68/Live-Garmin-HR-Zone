@@ -1,7 +1,7 @@
-import { useKeepAwake } from 'expo-keep-awake';
+import { activateKeepAwakeAsync, useKeepAwake } from 'expo-keep-awake';
 import { useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -21,6 +21,9 @@ import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate'
 import { useMaxHeartRate } from '@/hooks/use-max-heart-rate';
 import type { ConnectionStatus } from '@/lib/heart-rate-connection';
 
+const KEEP_AWAKE_TAG = 'heart-rate-monitor';
+const isWeb = Platform.OS === 'web';
+
 const RESTING = { name: 'Below Zone 1', color: '#101214', textColor: '#FFFFFF' };
 
 const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
@@ -30,7 +33,9 @@ const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
   },
   scanning: {
     title: 'Searching…',
-    hint: 'Your watch appears here once Broadcast Heart Rate is on.',
+    hint: isWeb
+      ? 'Choose your watch in the pop-up. It appears once Broadcast Heart Rate is on.'
+      : 'Your watch appears here once Broadcast Heart Rate is on.',
   },
   connecting: { title: 'Connecting…', hint: 'Keep your watch close to the phone.' },
   connected: { title: 'Waiting for heart rate', hint: 'Check your watch is snug on your wrist.' },
@@ -46,7 +51,9 @@ const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
   denied: { title: 'Bluetooth access needed', hint: 'Allow it in Settings, then tap Connect.' },
   unsupported: {
     title: 'Bluetooth unavailable',
-    hint: 'Use a development build on a real phone. Demo mode works anywhere.',
+    hint: isWeb
+      ? 'Open this page in Chrome on a computer, or in the Bluefy browser on iPhone. Demo mode works anywhere.'
+      : 'Use a development build on a real phone. Demo mode works anywhere.',
   },
 };
 
@@ -155,7 +162,19 @@ function ZoneSummary({
 }
 
 export default function HomeScreen() {
-  useKeepAwake();
+  useKeepAwake(KEEP_AWAKE_TAG);
+
+  // Browsers drop the keep-awake lock whenever the page is hidden, so take it back on return.
+  useEffect(() => {
+    if (!isWeb) return;
+    const reactivate = () => {
+      if (document.visibilityState === 'visible') {
+        activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', reactivate);
+    return () => document.removeEventListener('visibilitychange', reactivate);
+  }, []);
 
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
@@ -279,7 +298,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: Spacing.three,
     // The web tab bar floats over the top of the page.
-    paddingTop: Platform.OS === 'web' ? Spacing.six + Spacing.three : Spacing.two,
+    paddingTop: isWeb ? Spacing.six + Spacing.three : Spacing.two,
     paddingBottom: BottomTabInset + Spacing.three,
   },
   toolbar: {

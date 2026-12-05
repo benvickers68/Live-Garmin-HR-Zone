@@ -7,6 +7,7 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -16,9 +17,15 @@ import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { getZoneIndex, getZoneStart, ZONES } from '@/constants/zones';
+import {
+  DEFAULT_LTHR,
+  DEFAULT_MAX_HR,
+  getZoneIndex,
+  getZoneStart,
+  ZONES,
+} from '@/constants/zones';
 import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate';
-import { useMaxHeartRate } from '@/hooks/use-max-heart-rate';
+import { useStoredHeartRate } from '@/hooks/use-stored-number';
 import type { ConnectionStatus } from '@/lib/heart-rate-connection';
 
 const KEEP_AWAKE_TAG = 'heart-rate-monitor';
@@ -92,6 +99,35 @@ function Button({
   );
 }
 
+function Stepper({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <View style={styles.stepper}>
+      <View style={styles.stepperHeader}>
+        <Text style={styles.modalZoneName}>{label}</Text>
+        <Text style={styles.stepperValue}>{value}</Text>
+      </View>
+      <View style={styles.modalRow}>
+        {[-5, -1, 1, 5].map((step) => (
+          <Button
+            key={step}
+            label={step > 0 ? `+${step}` : `−${-step}`}
+            accessibilityLabel={`${step > 0 ? 'Increase' : 'Decrease'} ${label} by ${Math.abs(step)}`}
+            onPress={() => onChange(value + step)}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothHeartRate> }) {
   const { title, hint } = STATUS_TEXT[monitor.status];
   const canChoose = monitor.status === 'scanning' || monitor.status === 'reconnecting';
@@ -122,16 +158,16 @@ function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothH
 
 function ZoneSummary({
   secondsByBpm,
-  maxHr,
+  lthr,
   zoneIndex,
 }: {
   secondsByBpm: Record<number, number>;
-  maxHr: number;
+  lthr: number;
   zoneIndex: number;
 }) {
   const totals = ZONES.map(() => 0);
   for (const [bpm, seconds] of Object.entries(secondsByBpm)) {
-    const index = getZoneIndex(Number(bpm), maxHr);
+    const index = getZoneIndex(Number(bpm), lthr);
     if (index >= 0) totals[index] += seconds;
   }
 
@@ -178,15 +214,16 @@ export default function HomeScreen() {
 
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
-  const [maxHr, setMaxHr] = useMaxHeartRate();
+  const [lthr, setLthr] = useStoredHeartRate('lthr', DEFAULT_LTHR);
+  const [maxHr, setMaxHr] = useStoredHeartRate('max-hr', DEFAULT_MAX_HR);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const monitor = useBluetoothHeartRate();
-  const demo = useDemoHeartRate(maxHr);
+  const demo = useDemoHeartRate(lthr);
 
   // The watch keeps recording in the background while the demo is showing.
   const source = demo.active ? demo : monitor;
   const { bpm } = source;
-  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, maxHr);
+  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, lthr);
   const zone = zoneIndex >= 0 ? ZONES[zoneIndex] : RESTING;
   const textColor = { color: zone.textColor };
   // Sized so three digits fill the width between the side paddings.
@@ -211,8 +248,8 @@ export default function HomeScreen() {
             onPress={demo.toggle}
           />
           <Button
-            label={`Max ${maxHr}`}
-            accessibilityLabel={`Settings. Max heart rate ${maxHr}`}
+            label={`LTHR ${lthr}`}
+            accessibilityLabel={`Settings. Lactate threshold heart rate ${lthr}`}
             onPress={() => setSettingsOpen(true)}
           />
         </View>
@@ -237,13 +274,13 @@ export default function HomeScreen() {
               </Text>
               <Text style={[styles.bpmUnit, textColor]}>BPM</Text>
               <Text style={[styles.percent, textColor]}>
-                {Math.floor((bpm * 100) / maxHr)}% of max
+                {Math.floor((bpm * 100) / lthr)}% of LTHR
               </Text>
             </>
           )}
         </View>
 
-        <ZoneSummary secondsByBpm={source.secondsByBpm} maxHr={maxHr} zoneIndex={zoneIndex} />
+        <ZoneSummary secondsByBpm={source.secondsByBpm} lthr={lthr} zoneIndex={zoneIndex} />
       </SafeAreaView>
 
       <Modal
@@ -251,37 +288,33 @@ export default function HomeScreen() {
         transparent
         animationType="fade"
         onRequestClose={() => setSettingsOpen(false)}>
-        <View style={styles.modalBackdrop}>
+        <ScrollView
+          style={styles.modalBackdrop}
+          contentContainerStyle={styles.modalBackdropContent}>
           <View style={styles.modalCard}>
-            <Text style={styles.panelHint}>Max heart rate</Text>
-            <Text style={styles.modalValue}>{maxHr}</Text>
-            <View style={styles.modalRow}>
-              {[-5, -1, 1, 5].map((step) => (
-                <Button
-                  key={step}
-                  label={step > 0 ? `+${step}` : `−${-step}`}
-                  accessibilityLabel={`${step > 0 ? 'Increase' : 'Decrease'} by ${Math.abs(step)}`}
-                  onPress={() => setMaxHr(maxHr + step)}
-                />
-              ))}
-            </View>
+            <Stepper label="Lactate threshold (LTHR)" value={lthr} onChange={setLthr} />
+            <Stepper label="Max heart rate" value={maxHr} onChange={setMaxHr} />
             <View style={styles.modalZones}>
-              {ZONES.map((z, i) => (
-                <View key={z.name} style={styles.modalZone}>
-                  <View style={[styles.summarySwatch, { backgroundColor: z.color }]} />
-                  <Text style={styles.modalZoneName}>{z.name}</Text>
-                  <Text style={styles.summaryTime}>
-                    {getZoneStart(i, maxHr)}–
-                    {i === ZONES.length - 1 ? maxHr : getZoneStart(i + 1, maxHr) - 1}
-                  </Text>
-                </View>
-              ))}
+              {ZONES.map((z, i) => {
+                const start = getZoneStart(i, lthr);
+                const isLast = i === ZONES.length - 1;
+                const end = isLast ? maxHr : getZoneStart(i + 1, lthr) - 1;
+                return (
+                  <View key={z.name} style={styles.modalZone}>
+                    <View style={[styles.summarySwatch, { backgroundColor: z.color }]} />
+                    <Text style={styles.modalZoneName}>{z.name}</Text>
+                    <Text style={styles.summaryTime}>
+                      {isLast && end <= start ? `${start}+` : `${start}–${end}`}
+                    </Text>
+                  </View>
+                );
+              })}
             </View>
             <Button label="Reset time in zone" onPress={source.reset} />
             {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
             <Button label="Done" selected onPress={() => setSettingsOpen(false)} />
           </View>
-        </View>
+        </ScrollView>
       </Modal>
     </Animated.View>
   );
@@ -415,9 +448,12 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+  },
+  modalBackdropContent: {
+    flexGrow: 1,
     justifyContent: 'center',
     padding: Spacing.four,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
   },
   modalCard: {
     width: '100%',
@@ -428,11 +464,17 @@ const styles = StyleSheet.create({
     borderRadius: Spacing.four,
     backgroundColor: '#101214',
   },
-  modalValue: {
+  stepper: {
+    gap: Spacing.two,
+  },
+  stepperHeader: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+  },
+  stepperValue: {
     color: '#FFFFFF',
-    fontSize: 72,
+    fontSize: 40,
     fontWeight: '900',
-    textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
   modalRow: {

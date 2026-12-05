@@ -90,22 +90,22 @@ export function useBluetoothHeartRate() {
   };
 }
 
-/** Sweeps from 45% to 100% of max HR and back every 70 seconds. */
-function simulateBpm(maxHr: number) {
+/** Sweeps from 60% to 108% of LTHR and back every 70 seconds. */
+function simulateBpm(lthr: number) {
   const phase = (Date.now() / 35_000) % 2;
   const rise = phase < 1 ? phase : 2 - phase;
-  return Math.round(maxHr * (0.45 + 0.55 * rise));
+  return Math.round(lthr * (0.6 + 0.48 * rise));
 }
 
-export function useDemoHeartRate(maxHr: number) {
+export function useDemoHeartRate(lthr: number) {
   const { record, reset, ...session } = useSession();
   const [active, setActive] = useState(false);
 
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => record(simulateBpm(maxHr)), 1000);
+    const timer = setInterval(() => record(simulateBpm(lthr)), 1000);
     return () => clearInterval(timer);
-  }, [active, maxHr, record]);
+  }, [active, lthr, record]);
 
   return {
     ...session,
@@ -113,7 +113,7 @@ export function useDemoHeartRate(maxHr: number) {
     active,
     toggle: () => {
       reset();
-      if (!active) record(simulateBpm(maxHr));
+      if (!active) record(simulateBpm(lthr));
       setActive(!active);
     },
   };

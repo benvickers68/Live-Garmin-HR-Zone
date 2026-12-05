@@ -1,4 +1,4 @@
-import 'expo-sqlite/localStorage/install';
+import '@/lib/local-storage';
 
 import { useSyncExternalStore } from 'react';
 

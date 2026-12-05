@@ -1,12 +1,11 @@
 import { activateKeepAwakeAsync, useKeepAwake } from 'expo-keep-awake';
 import { useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,15 +16,17 @@ import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { PillButton as Button } from '@/components/pill-button';
+import { ZoneSettingsForm } from '@/components/zone-settings-form';
 import {
-  DEFAULT_LTHR,
-  DEFAULT_MAX_HR,
+  getIntensity,
   getZoneIndex,
-  getZoneStart,
+  getZoneStartsBpm,
+  ZONE_METHODS,
   ZONES,
 } from '@/constants/zones';
 import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate';
-import { useStoredHeartRate } from '@/hooks/use-stored-number';
+import { useZoneSettings } from '@/hooks/use-zone-settings';
 import type { ConnectionStatus } from '@/lib/heart-rate-connection';
 
 const KEEP_AWAKE_TAG = 'heart-rate-monitor';
@@ -72,62 +73,6 @@ function formatTime(totalSeconds: number) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
-function Button({
-  label,
-  onPress,
-  selected = false,
-  accessibilityLabel,
-}: {
-  label: string;
-  onPress: () => void;
-  selected?: boolean;
-  accessibilityLabel?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.button,
-        selected && styles.buttonSelected,
-        pressed && styles.pressed,
-      ]}>
-      <Text style={[styles.buttonText, selected && styles.buttonTextSelected]}>{label}</Text>
-    </Pressable>
-  );
-}
-
-function Stepper({
-  label,
-  value,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <View style={styles.stepper}>
-      <View style={styles.stepperHeader}>
-        <Text style={styles.modalZoneName}>{label}</Text>
-        <Text style={styles.stepperValue}>{value}</Text>
-      </View>
-      <View style={styles.modalRow}>
-        {[-5, -1, 1, 5].map((step) => (
-          <Button
-            key={step}
-            label={step > 0 ? `+${step}` : `−${-step}`}
-            accessibilityLabel={`${step > 0 ? 'Increase' : 'Decrease'} ${label} by ${Math.abs(step)}`}
-            onPress={() => onChange(value + step)}
-          />
-        ))}
-      </View>
-    </View>
-  );
-}
-
 function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothHeartRate> }) {
   const { title, hint } = STATUS_TEXT[monitor.status];
   const canChoose = monitor.status === 'scanning' || monitor.status === 'reconnecting';
@@ -158,16 +103,16 @@ function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothH
 
 function ZoneSummary({
   secondsByBpm,
-  lthr,
+  zoneStarts,
   zoneIndex,
 }: {
   secondsByBpm: Record<number, number>;
-  lthr: number;
+  zoneStarts: number[];
   zoneIndex: number;
 }) {
   const totals = ZONES.map(() => 0);
   for (const [bpm, seconds] of Object.entries(secondsByBpm)) {
-    const index = getZoneIndex(Number(bpm), lthr);
+    const index = getZoneIndex(Number(bpm), zoneStarts);
     if (index >= 0) totals[index] += seconds;
   }
 
@@ -214,16 +159,17 @@ export default function HomeScreen() {
 
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
-  const [lthr, setLthr] = useStoredHeartRate('lthr', DEFAULT_LTHR);
-  const [maxHr, setMaxHr] = useStoredHeartRate('max-hr', DEFAULT_MAX_HR);
+  const [zoneSettings, setZoneSettings] = useZoneSettings();
+  // Kept stable between renders so the demo's timer isn't restarted every second.
+  const zoneStarts = useMemo(() => getZoneStartsBpm(zoneSettings), [zoneSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const monitor = useBluetoothHeartRate();
-  const demo = useDemoHeartRate(lthr);
+  const demo = useDemoHeartRate(zoneStarts);
 
   // The watch keeps recording in the background while the demo is showing.
   const source = demo.active ? demo : monitor;
   const { bpm } = source;
-  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, lthr);
+  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, zoneStarts);
   const zone = zoneIndex >= 0 ? ZONES[zoneIndex] : RESTING;
   const textColor = { color: zone.textColor };
   // Sized so three digits fill the width between the side paddings.
@@ -248,8 +194,8 @@ export default function HomeScreen() {
             onPress={demo.toggle}
           />
           <Button
-            label={`LTHR ${lthr}`}
-            accessibilityLabel={`Settings. Lactate threshold heart rate ${lthr}`}
+            label={`Zones ${ZONE_METHODS[zoneSettings.method].label}`}
+            accessibilityLabel="Heart rate zone settings"
             onPress={() => setSettingsOpen(true)}
           />
         </View>
@@ -274,13 +220,13 @@ export default function HomeScreen() {
               </Text>
               <Text style={[styles.bpmUnit, textColor]}>BPM</Text>
               <Text style={[styles.percent, textColor]}>
-                {Math.floor((bpm * 100) / lthr)}% of LTHR
+                {getIntensity(bpm, zoneSettings)}
               </Text>
             </>
           )}
         </View>
 
-        <ZoneSummary secondsByBpm={source.secondsByBpm} lthr={lthr} zoneIndex={zoneIndex} />
+        <ZoneSummary secondsByBpm={source.secondsByBpm} zoneStarts={zoneStarts} zoneIndex={zoneIndex} />
       </SafeAreaView>
 
       <Modal
@@ -292,24 +238,7 @@ export default function HomeScreen() {
           style={styles.modalBackdrop}
           contentContainerStyle={styles.modalBackdropContent}>
           <View style={styles.modalCard}>
-            <Stepper label="Lactate threshold (LTHR)" value={lthr} onChange={setLthr} />
-            <Stepper label="Max heart rate" value={maxHr} onChange={setMaxHr} />
-            <View style={styles.modalZones}>
-              {ZONES.map((z, i) => {
-                const start = getZoneStart(i, lthr);
-                const isLast = i === ZONES.length - 1;
-                const end = isLast ? maxHr : getZoneStart(i + 1, lthr) - 1;
-                return (
-                  <View key={z.name} style={styles.modalZone}>
-                    <View style={[styles.summarySwatch, { backgroundColor: z.color }]} />
-                    <Text style={styles.modalZoneName}>{z.name}</Text>
-                    <Text style={styles.summaryTime}>
-                      {isLast && end <= start ? `${start}+` : `${start}–${end}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
+            <ZoneSettingsForm settings={zoneSettings} onChange={setZoneSettings} />
             <Button label="Reset time in zone" onPress={source.reset} />
             {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
             <Button label="Done" selected onPress={() => setSettingsOpen(false)} />
@@ -338,28 +267,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  button: {
-    minHeight: 48,
-    paddingHorizontal: Spacing.three,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#2A2D31',
-  },
-  buttonSelected: {
-    backgroundColor: '#FFFFFF',
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  buttonTextSelected: {
-    color: '#000000',
-  },
-  pressed: {
-    opacity: 0.7,
-  },
+
+
+
+
+
   center: {
     flex: 1,
     alignItems: 'center',
@@ -453,45 +365,22 @@ const styles = StyleSheet.create({
   modalBackdropContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    padding: Spacing.four,
+    padding: Spacing.three,
   },
   modalCard: {
     width: '100%',
     maxWidth: 420,
     alignSelf: 'center',
     gap: Spacing.three,
-    padding: Spacing.four,
+    padding: Spacing.three + Spacing.one,
     borderRadius: Spacing.four,
     backgroundColor: '#101214',
   },
-  stepper: {
-    gap: Spacing.two,
-  },
-  stepperHeader: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-  },
-  stepperValue: {
-    color: '#FFFFFF',
-    fontSize: 40,
-    fontWeight: '900',
-    fontVariant: ['tabular-nums'],
-  },
-  modalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  modalZones: {
-    gap: Spacing.two,
-  },
-  modalZone: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  modalZoneName: {
-    flex: 1,
-    color: '#FFFFFF',
-    fontSize: 17,
-  },
+
+
+
+
+
+
+
 });

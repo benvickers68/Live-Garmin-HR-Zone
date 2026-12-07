@@ -1,5 +1,5 @@
 import { activateKeepAwakeAsync, useKeepAwake } from 'expo-keep-awake';
-import { useIsFocused } from 'expo-router';
+import type { Metadata } from 'expo-router/server';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -15,7 +15,7 @@ import {
 import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { MaxContentWidth, Spacing } from '@/constants/theme';
 import { PillButton as Button } from '@/components/pill-button';
 import { ZoneSettingsForm } from '@/components/zone-settings-form';
 import {
@@ -29,6 +29,14 @@ import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate'
 import { useZoneSettings } from '@/hooks/use-zone-settings';
 import type { ConnectionStatus } from '@/lib/heart-rate-connection';
 
+/** The web version's page title and description, written into its static HTML. */
+export function generateMetadata(): Metadata {
+  return {
+    title: 'ZoneGlance',
+    description: 'Live heart rate zones from your watch or chest strap, readable at a glance.',
+  };
+}
+
 const KEEP_AWAKE_TAG = 'heart-rate-monitor';
 const isWeb = Platform.OS === 'web';
 
@@ -37,19 +45,19 @@ const RESTING = { name: 'Below Zone 1', color: '#101214', textColor: '#FFFFFF' }
 const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
   idle: {
     title: 'Ready to connect',
-    hint: 'Turn on Broadcast Heart Rate on your watch, then tap Connect.',
+    hint: 'Turn on heart rate broadcasting on your watch, or put on your chest strap, then tap Connect.',
   },
   scanning: {
     title: 'Searching…',
     hint: isWeb
-      ? 'Choose your watch in the pop-up. It appears once Broadcast Heart Rate is on.'
-      : 'Your watch appears here once Broadcast Heart Rate is on.',
+      ? 'Choose your monitor in the pop-up. A watch appears once it is broadcasting heart rate.'
+      : 'Your monitor appears here. A watch appears once it is broadcasting heart rate.',
   },
-  connecting: { title: 'Connecting…', hint: 'Keep your watch close to the phone.' },
-  connected: { title: 'Waiting for heart rate', hint: 'Check your watch is snug on your wrist.' },
+  connecting: { title: 'Connecting…', hint: 'Keep your monitor close to the phone.' },
+  connected: { title: 'Waiting for heart rate', hint: 'Check your watch or strap is snug against your skin.' },
   reconnecting: {
     title: 'Reconnecting…',
-    hint: 'Check your watch is nearby and still broadcasting.',
+    hint: 'Check your monitor is nearby and still broadcasting.',
   },
   'bluetooth-off': { title: 'Bluetooth is off', hint: 'Turn it on to continue.' },
   'location-off': {
@@ -158,7 +166,6 @@ export default function HomeScreen() {
     return () => document.removeEventListener('visibilitychange', reactivate);
   }, []);
 
-  const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
   const {
     settings: zoneSettings,
@@ -202,7 +209,7 @@ export default function HomeScreen() {
           transitionDuration: 600,
         },
       ]}>
-      {isFocused && <StatusBar style={zone.textColor === '#000000' ? 'dark' : 'light'} />}
+      <StatusBar style={zone.textColor === '#000000' ? 'dark' : 'light'} />
       <SafeAreaView style={styles.safeArea}>
         <View style={styles.toolbar}>
           <Button
@@ -259,13 +266,17 @@ export default function HomeScreen() {
               <View style={styles.welcome}>
                 <Text style={styles.welcomeTitle}>Set up your heart rate zones</Text>
                 <Text style={styles.welcomeText}>
-                  Copy them from Garmin Connect: tap your profile, then Garmin Devices › your watch ›
-                  User Settings › Heart Rate & Power Zones. You can change them later with the Zones
-                  button.
+                  Match them to your watch&apos;s settings. On a Garmin, they&apos;re in Garmin Connect:
+                  tap your profile, then Garmin Devices › your watch › User Settings › Heart Rate &
+                  Power Zones. You can change them later with the Zones button.
                 </Text>
               </View>
             )}
             <ZoneSettingsForm settings={zoneSettings} onChange={setZoneSettings} />
+            <Text style={styles.disclaimer}>
+              ZoneGlance is for fitness use only. It isn&apos;t a medical device and shouldn&apos;t be
+              used to diagnose or monitor any health condition.
+            </Text>
             {!isFirstRun && <Button label="Reset time in zone" onPress={source.reset} />}
             {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
             <Button label={isFirstRun ? 'Save zones' : 'Done'} selected onPress={closeSettings} />
@@ -286,9 +297,8 @@ const styles = StyleSheet.create({
     maxWidth: MaxContentWidth,
     alignSelf: 'center',
     paddingHorizontal: Spacing.three,
-    // The web tab bar floats over the top of the page.
-    paddingTop: isWeb ? Spacing.six + Spacing.three : Spacing.two,
-    paddingBottom: BottomTabInset + Spacing.three,
+    paddingTop: isWeb ? Spacing.three : Spacing.two,
+    paddingBottom: Spacing.three,
   },
   toolbar: {
     flexDirection: 'row',
@@ -401,6 +411,11 @@ const styles = StyleSheet.create({
     color: '#D5D8DC',
     fontSize: 16,
     lineHeight: 22,
+  },
+  disclaimer: {
+    color: '#A0A4AA',
+    fontSize: 13,
+    lineHeight: 18,
   },
   modalBackdrop: {
     flex: 1,

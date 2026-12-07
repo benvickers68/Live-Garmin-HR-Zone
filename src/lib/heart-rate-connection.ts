@@ -35,17 +35,14 @@ async function requestAndroidPermissions() {
   if (Platform.OS !== 'android') return true;
 
   const { PERMISSIONS, RESULTS } = PermissionsAndroid;
-  const isAndroid12 = Number(Platform.Version) >= 31;
-  const required = isAndroid12
-    ? [PERMISSIONS.BLUETOOTH_SCAN, PERMISSIONS.BLUETOOTH_CONNECT]
-    : [PERMISSIONS.ACCESS_FINE_LOCATION];
-  // Android 12+ ignores a fine location request that doesn't also ask for coarse.
-  // Heart rate works there without location, so a refusal doesn't block connecting.
-  const optional = isAndroid12
-    ? [PERMISSIONS.ACCESS_FINE_LOCATION, PERMISSIONS.ACCESS_COARSE_LOCATION]
-    : [];
+  // Android 12+ has Bluetooth permissions of its own. The app declares it never uses them
+  // for location (neverForLocation in app.json), so location is only needed before that.
+  const required =
+    Number(Platform.Version) >= 31
+      ? [PERMISSIONS.BLUETOOTH_SCAN, PERMISSIONS.BLUETOOTH_CONNECT]
+      : [PERMISSIONS.ACCESS_FINE_LOCATION];
 
-  const results = await PermissionsAndroid.requestMultiple([...required, ...optional]);
+  const results = await PermissionsAndroid.requestMultiple(required);
   return required.every((permission) => results[permission] === RESULTS.GRANTED);
 }
 

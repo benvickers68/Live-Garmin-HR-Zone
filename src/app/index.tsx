@@ -159,10 +159,26 @@ export default function HomeScreen() {
 
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
-  const [zoneSettings, setZoneSettings] = useZoneSettings();
+  const {
+    settings: zoneSettings,
+    update: setZoneSettings,
+    isSetUp: zonesSetUp,
+    finishSetUp,
+  } = useZoneSettings();
   // Kept stable between renders so the demo's timer isn't restarted every second.
   const zoneStarts = useMemo(() => getZoneStartsBpm(zoneSettings), [zoneSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // On first launch, ask for zones before anything else.
+  const isFirstRun = !zonesSetUp;
+
+  function closeSettings() {
+    if (isFirstRun) {
+      // Save even unchanged defaults, so they're kept if the defaults change later.
+      setZoneSettings(zoneSettings);
+      finishSetUp();
+    }
+    setSettingsOpen(false);
+  }
   const monitor = useBluetoothHeartRate();
   const demo = useDemoHeartRate(zoneStarts);
 
@@ -230,18 +246,28 @@ export default function HomeScreen() {
       </SafeAreaView>
 
       <Modal
-        visible={settingsOpen}
+        visible={settingsOpen || isFirstRun}
         transparent
         animationType="fade"
-        onRequestClose={() => setSettingsOpen(false)}>
+        onRequestClose={closeSettings}>
         <ScrollView
           style={styles.modalBackdrop}
           contentContainerStyle={styles.modalBackdropContent}>
           <View style={styles.modalCard}>
+            {isFirstRun && (
+              <View style={styles.welcome}>
+                <Text style={styles.welcomeTitle}>Set up your heart rate zones</Text>
+                <Text style={styles.welcomeText}>
+                  Copy them from Garmin Connect: tap your profile, then Garmin Devices › your watch ›
+                  User Settings › Heart Rate & Power Zones. You can change them later with the Zones
+                  button.
+                </Text>
+              </View>
+            )}
             <ZoneSettingsForm settings={zoneSettings} onChange={setZoneSettings} />
-            <Button label="Reset time in zone" onPress={source.reset} />
+            {!isFirstRun && <Button label="Reset time in zone" onPress={source.reset} />}
             {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
-            <Button label="Done" selected onPress={() => setSettingsOpen(false)} />
+            <Button label={isFirstRun ? 'Save zones' : 'Done'} selected onPress={closeSettings} />
           </View>
         </ScrollView>
       </Modal>
@@ -357,6 +383,19 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  welcome: {
+    gap: Spacing.two,
+  },
+  welcomeTitle: {
+    color: '#FFFFFF',
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  welcomeText: {
+    color: '#D5D8DC',
+    fontSize: 16,
+    lineHeight: 22,
   },
   modalBackdrop: {
     flex: 1,

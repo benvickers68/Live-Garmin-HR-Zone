@@ -20,7 +20,7 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "server",
+      "output": "static",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -37,6 +37,7 @@
       "expo-sqlite"
     ],
     "experiments": {
+      "baseUrl": "/Live-Garmin-HR-Zone",
       "typedRoutes": true,
       "reactCompiler": true
     }

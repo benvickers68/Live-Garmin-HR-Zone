@@ -1,12 +1,12 @@
-import { useKeepAwake } from 'expo-keep-awake';
+import { activateKeepAwakeAsync, useKeepAwake } from 'expo-keep-awake';
 import { useIsFocused } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Linking,
   Modal,
   Platform,
-  Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -16,10 +16,21 @@ import Animated from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
-import { getZoneIndex, getZoneStart, ZONES } from '@/constants/zones';
+import { PillButton as Button } from '@/components/pill-button';
+import { ZoneSettingsForm } from '@/components/zone-settings-form';
+import {
+  getIntensity,
+  getZoneIndex,
+  getZoneStartsBpm,
+  ZONE_METHODS,
+  ZONES,
+} from '@/constants/zones';
 import { useBluetoothHeartRate, useDemoHeartRate } from '@/hooks/use-heart-rate';
-import { useMaxHeartRate } from '@/hooks/use-max-heart-rate';
+import { useZoneSettings } from '@/hooks/use-zone-settings';
 import type { ConnectionStatus } from '@/lib/heart-rate-connection';
+
+const KEEP_AWAKE_TAG = 'heart-rate-monitor';
+const isWeb = Platform.OS === 'web';
 
 const RESTING = { name: 'Below Zone 1', color: '#101214', textColor: '#FFFFFF' };
 
@@ -30,7 +41,9 @@ const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
   },
   scanning: {
     title: 'Searching…',
-    hint: 'Your watch appears here once Broadcast Heart Rate is on.',
+    hint: isWeb
+      ? 'Choose your watch in the pop-up. It appears once Broadcast Heart Rate is on.'
+      : 'Your watch appears here once Broadcast Heart Rate is on.',
   },
   connecting: { title: 'Connecting…', hint: 'Keep your watch close to the phone.' },
   connected: { title: 'Waiting for heart rate', hint: 'Check your watch is snug on your wrist.' },
@@ -46,7 +59,9 @@ const STATUS_TEXT: Record<ConnectionStatus, { title: string; hint: string }> = {
   denied: { title: 'Bluetooth access needed', hint: 'Allow it in Settings, then tap Connect.' },
   unsupported: {
     title: 'Bluetooth unavailable',
-    hint: 'Use a development build on a real phone. Demo mode works anywhere.',
+    hint: isWeb
+      ? 'Open this page in Chrome on a computer, or in the Bluefy browser on iPhone. Demo mode works anywhere.'
+      : 'Use a development build on a real phone. Demo mode works anywhere.',
   },
 };
 
@@ -56,33 +71,6 @@ function formatTime(totalSeconds: number) {
   const m = Math.floor((seconds % 3600) / 60);
   const s = String(seconds % 60).padStart(2, '0');
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
-}
-
-function Button({
-  label,
-  onPress,
-  selected = false,
-  accessibilityLabel,
-}: {
-  label: string;
-  onPress: () => void;
-  selected?: boolean;
-  accessibilityLabel?: string;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ selected }}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.button,
-        selected && styles.buttonSelected,
-        pressed && styles.pressed,
-      ]}>
-      <Text style={[styles.buttonText, selected && styles.buttonTextSelected]}>{label}</Text>
-    </Pressable>
-  );
 }
 
 function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothHeartRate> }) {
@@ -115,16 +103,16 @@ function ConnectionPanel({ monitor }: { monitor: ReturnType<typeof useBluetoothH
 
 function ZoneSummary({
   secondsByBpm,
-  maxHr,
+  zoneStarts,
   zoneIndex,
 }: {
   secondsByBpm: Record<number, number>;
-  maxHr: number;
+  zoneStarts: number[];
   zoneIndex: number;
 }) {
   const totals = ZONES.map(() => 0);
   for (const [bpm, seconds] of Object.entries(secondsByBpm)) {
-    const index = getZoneIndex(Number(bpm), maxHr);
+    const index = getZoneIndex(Number(bpm), zoneStarts);
     if (index >= 0) totals[index] += seconds;
   }
 
@@ -155,19 +143,33 @@ function ZoneSummary({
 }
 
 export default function HomeScreen() {
-  useKeepAwake();
+  useKeepAwake(KEEP_AWAKE_TAG);
+
+  // Browsers drop the keep-awake lock whenever the page is hidden, so take it back on return.
+  useEffect(() => {
+    if (!isWeb) return;
+    const reactivate = () => {
+      if (document.visibilityState === 'visible') {
+        activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', reactivate);
+    return () => document.removeEventListener('visibilitychange', reactivate);
+  }, []);
 
   const isFocused = useIsFocused();
   const { width, height } = useWindowDimensions();
-  const [maxHr, setMaxHr] = useMaxHeartRate();
+  const [zoneSettings, setZoneSettings] = useZoneSettings();
+  // Kept stable between renders so the demo's timer isn't restarted every second.
+  const zoneStarts = useMemo(() => getZoneStartsBpm(zoneSettings), [zoneSettings]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const monitor = useBluetoothHeartRate();
-  const demo = useDemoHeartRate(maxHr);
+  const demo = useDemoHeartRate(zoneStarts);
 
   // The watch keeps recording in the background while the demo is showing.
   const source = demo.active ? demo : monitor;
   const { bpm } = source;
-  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, maxHr);
+  const zoneIndex = bpm === null ? -1 : getZoneIndex(bpm, zoneStarts);
   const zone = zoneIndex >= 0 ? ZONES[zoneIndex] : RESTING;
   const textColor = { color: zone.textColor };
   // Sized so three digits fill the width between the side paddings.
@@ -192,8 +194,8 @@ export default function HomeScreen() {
             onPress={demo.toggle}
           />
           <Button
-            label={`Max ${maxHr}`}
-            accessibilityLabel={`Settings. Max heart rate ${maxHr}`}
+            label={`Zones ${ZONE_METHODS[zoneSettings.method].label}`}
+            accessibilityLabel="Heart rate zone settings"
             onPress={() => setSettingsOpen(true)}
           />
         </View>
@@ -218,13 +220,13 @@ export default function HomeScreen() {
               </Text>
               <Text style={[styles.bpmUnit, textColor]}>BPM</Text>
               <Text style={[styles.percent, textColor]}>
-                {Math.floor((bpm * 100) / maxHr)}% of max
+                {getIntensity(bpm, zoneSettings)}
               </Text>
             </>
           )}
         </View>
 
-        <ZoneSummary secondsByBpm={source.secondsByBpm} maxHr={maxHr} zoneIndex={zoneIndex} />
+        <ZoneSummary secondsByBpm={source.secondsByBpm} zoneStarts={zoneStarts} zoneIndex={zoneIndex} />
       </SafeAreaView>
 
       <Modal
@@ -232,37 +234,16 @@ export default function HomeScreen() {
         transparent
         animationType="fade"
         onRequestClose={() => setSettingsOpen(false)}>
-        <View style={styles.modalBackdrop}>
+        <ScrollView
+          style={styles.modalBackdrop}
+          contentContainerStyle={styles.modalBackdropContent}>
           <View style={styles.modalCard}>
-            <Text style={styles.panelHint}>Max heart rate</Text>
-            <Text style={styles.modalValue}>{maxHr}</Text>
-            <View style={styles.modalRow}>
-              {[-5, -1, 1, 5].map((step) => (
-                <Button
-                  key={step}
-                  label={step > 0 ? `+${step}` : `−${-step}`}
-                  accessibilityLabel={`${step > 0 ? 'Increase' : 'Decrease'} by ${Math.abs(step)}`}
-                  onPress={() => setMaxHr(maxHr + step)}
-                />
-              ))}
-            </View>
-            <View style={styles.modalZones}>
-              {ZONES.map((z, i) => (
-                <View key={z.name} style={styles.modalZone}>
-                  <View style={[styles.summarySwatch, { backgroundColor: z.color }]} />
-                  <Text style={styles.modalZoneName}>{z.name}</Text>
-                  <Text style={styles.summaryTime}>
-                    {getZoneStart(i, maxHr)}–
-                    {i === ZONES.length - 1 ? maxHr : getZoneStart(i + 1, maxHr) - 1}
-                  </Text>
-                </View>
-              ))}
-            </View>
+            <ZoneSettingsForm settings={zoneSettings} onChange={setZoneSettings} />
             <Button label="Reset time in zone" onPress={source.reset} />
             {monitor.active && <Button label="Disconnect monitor" onPress={monitor.stop} />}
             <Button label="Done" selected onPress={() => setSettingsOpen(false)} />
           </View>
-        </View>
+        </ScrollView>
       </Modal>
     </Animated.View>
   );
@@ -279,35 +260,18 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: Spacing.three,
     // The web tab bar floats over the top of the page.
-    paddingTop: Platform.OS === 'web' ? Spacing.six + Spacing.three : Spacing.two,
+    paddingTop: isWeb ? Spacing.six + Spacing.three : Spacing.two,
     paddingBottom: BottomTabInset + Spacing.three,
   },
   toolbar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
-  button: {
-    minHeight: 48,
-    paddingHorizontal: Spacing.three,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#2A2D31',
-  },
-  buttonSelected: {
-    backgroundColor: '#FFFFFF',
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  buttonTextSelected: {
-    color: '#000000',
-  },
-  pressed: {
-    opacity: 0.7,
-  },
+
+
+
+
+
   center: {
     flex: 1,
     alignItems: 'center',
@@ -396,41 +360,27 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    justifyContent: 'center',
-    padding: Spacing.four,
     backgroundColor: 'rgba(0, 0, 0, 0.7)',
+  },
+  modalBackdropContent: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    padding: Spacing.three,
   },
   modalCard: {
     width: '100%',
     maxWidth: 420,
     alignSelf: 'center',
     gap: Spacing.three,
-    padding: Spacing.four,
+    padding: Spacing.three + Spacing.one,
     borderRadius: Spacing.four,
     backgroundColor: '#101214',
   },
-  modalValue: {
-    color: '#FFFFFF',
-    fontSize: 72,
-    fontWeight: '900',
-    textAlign: 'center',
-    fontVariant: ['tabular-nums'],
-  },
-  modalRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  modalZones: {
-    gap: Spacing.two,
-  },
-  modalZone: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-  },
-  modalZoneName: {
-    flex: 1,
-    color: '#FFFFFF',
-    fontSize: 17,
-  },
+
+
+
+
+
+
+
 });

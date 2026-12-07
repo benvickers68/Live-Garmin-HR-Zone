@@ -56,54 +56,57 @@ export function useBluetoothHeartRate() {
   const [devices, setDevices] = useState<HeartRateDevice[]>([]);
   const connection = useRef<HeartRateConnection | null>(null);
 
-  useEffect(() => {
-    if (!active) return;
-    const current = openHeartRateConnection({
-      onStatus: (next) => {
-        setStatus(next);
-        if (next === 'denied' || next === 'unsupported') setActive(false);
-      },
-      onDeviceFound: (device) =>
-        setDevices((list) => (list.some((d) => d.id === device.id) ? list : [...list, device])),
-      onHeartRate: record,
-    });
-    connection.current = current;
-    return () => current.close();
-  }, [active, record]);
+  useEffect(() => () => connection.current?.close(), []);
+
+  function stop() {
+    connection.current?.close();
+    connection.current = null;
+    setActive(false);
+    setStatus('idle');
+  }
 
   return {
     ...session,
     active,
     status,
     devices,
+    // Opened from the tap itself: browsers only show their Bluetooth picker in response to one.
     start: () => {
+      connection.current?.close();
       setDevices([]);
       setActive(true);
+      connection.current = openHeartRateConnection({
+        onStatus: (next) => {
+          setStatus(next);
+          if (next === 'idle' || next === 'denied' || next === 'unsupported') setActive(false);
+        },
+        onDeviceFound: (device) =>
+          setDevices((list) => (list.some((d) => d.id === device.id) ? list : [...list, device])),
+        onHeartRate: record,
+      });
     },
-    stop: () => {
-      setActive(false);
-      setStatus('idle');
-    },
+    stop,
     selectDevice: (id: string) => connection.current?.connect(id),
   };
 }
 
-/** Sweeps from 45% to 100% of max HR and back every 70 seconds. */
-function simulateBpm(maxHr: number) {
+/** Sweeps from just below Zone 1 to just above the start of Zone 5 and back every 70 seconds. */
+function simulateBpm([zone1, , , , zone5]: number[]) {
   const phase = (Date.now() / 35_000) % 2;
   const rise = phase < 1 ? phase : 2 - phase;
-  return Math.round(maxHr * (0.45 + 0.55 * rise));
+  const low = zone1 * 0.9;
+  return Math.round(low + (zone5 * 1.06 - low) * rise);
 }
 
-export function useDemoHeartRate(maxHr: number) {
+export function useDemoHeartRate(zoneStarts: number[]) {
   const { record, reset, ...session } = useSession();
   const [active, setActive] = useState(false);
 
   useEffect(() => {
     if (!active) return;
-    const timer = setInterval(() => record(simulateBpm(maxHr)), 1000);
+    const timer = setInterval(() => record(simulateBpm(zoneStarts)), 1000);
     return () => clearInterval(timer);
-  }, [active, maxHr, record]);
+  }, [active, zoneStarts, record]);
 
   return {
     ...session,
@@ -111,7 +114,7 @@ export function useDemoHeartRate(maxHr: number) {
     active,
     toggle: () => {
       reset();
-      if (!active) record(simulateBpm(maxHr));
+      if (!active) record(simulateBpm(zoneStarts));
       setActive(!active);
     },
   };

@@ -9,8 +9,10 @@ import {
 } from '@/constants/zones';
 
 const STORAGE_KEY = 'zone-settings';
+const SET_UP_KEY = 'zone-setup-done';
 const listeners = new Set<() => void>();
 let current: ZoneSettings | undefined;
+let setUp: boolean | undefined;
 
 function load(): ZoneSettings {
   const saved = localStorage.getItem(STORAGE_KEY);
@@ -32,6 +34,19 @@ function read() {
   return current;
 }
 
+/** Read once, so editing settings during setup doesn't end it. */
+function readSetUp() {
+  // Anyone who saved settings before first-run setup existed has already set up.
+  setUp ??= localStorage.getItem(SET_UP_KEY) !== null || localStorage.getItem(STORAGE_KEY) !== null;
+  return setUp;
+}
+
+function finishSetUp() {
+  setUp = true;
+  localStorage.setItem(SET_UP_KEY, '1');
+  listeners.forEach((listener) => listener());
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -40,14 +55,19 @@ function subscribe(listener: () => void) {
 }
 
 function update(next: ZoneSettings) {
+  readSetUp();
   current = normalizeZoneSettings(next);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
   listeners.forEach((listener) => listener());
 }
 
-/** Zone settings saved on the device. */
+/**
+ * Zone settings saved on the device. `isSetUp` stays false until `finishSetUp` is called,
+ * which is how the app knows to ask for zones on first launch.
+ */
 export function useZoneSettings() {
   // The web build first renders on the server, where there's no saved value to read.
   const settings = useSyncExternalStore(subscribe, read, () => DEFAULT_ZONE_SETTINGS);
-  return [settings, update] as const;
+  const isSetUp = useSyncExternalStore(subscribe, readSetUp, () => true);
+  return { settings, update, isSetUp, finishSetUp };
 }

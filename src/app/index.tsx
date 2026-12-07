@@ -115,29 +115,30 @@ function ZoneSummary({
     const index = getZoneIndex(Number(bpm), zoneStarts);
     if (index >= 0) totals[index] += seconds;
   }
+  // Bars are scaled to the zone with the most time, so it always fills the chart.
+  const longest = Math.max(...totals);
 
   return (
     <View style={styles.summary}>
-      <View style={styles.summaryBar}>
-        {ZONES.map((zone, i) => (
-          <View key={zone.name} style={{ flex: totals[i], backgroundColor: zone.color }} />
-        ))}
-      </View>
-      <View style={styles.summaryRow}>
-        {ZONES.map((zone, i) => (
+      {ZONES.map((zone, i) => {
+        // Any time at all shows at least a sliver, so it isn't mistaken for none.
+        const height = longest > 0 && totals[i] > 0 ? Math.max((totals[i] / longest) * 100, 4) : 0;
+        return (
           <View
             key={zone.name}
             accessible
             accessibilityLabel={`Zone ${i + 1}, ${formatTime(totals[i])}`}
-            style={[styles.summaryCell, i === zoneIndex && styles.summaryCellActive]}>
-            <View style={[styles.summarySwatch, { backgroundColor: zone.color }]} />
-            <Text style={styles.summaryLabel}>Z{i + 1}</Text>
+            style={[styles.summaryColumn, i === zoneIndex && styles.summaryColumnActive]}>
             <Text style={styles.summaryTime} numberOfLines={1} adjustsFontSizeToFit>
               {formatTime(totals[i])}
             </Text>
+            <View style={styles.summaryPlot}>
+              <View style={[styles.summaryBar, { height: `${height}%`, backgroundColor: zone.color }]} />
+            </View>
+            <Text style={styles.summaryLabel}>Z{i + 1}</Text>
           </View>
-        ))}
-      </View>
+        );
+      })}
     </View>
   );
 }
@@ -342,36 +343,40 @@ const styles = StyleSheet.create({
     fontSize: 18,
     textAlign: 'center',
   },
+
+
+
+
+
+
   summary: {
-    padding: Spacing.three,
-    gap: Spacing.two,
+    flexDirection: 'row',
+    gap: Spacing.half,
+    padding: Spacing.two,
     borderRadius: Spacing.four,
     backgroundColor: '#000000',
   },
-  summaryBar: {
-    height: 16,
-    flexDirection: 'row',
-    borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: '#2A2D31',
-  },
-  summaryRow: {
-    flexDirection: 'row',
-  },
-  summaryCell: {
+  summaryColumn: {
     flex: 1,
     alignItems: 'center',
-    gap: Spacing.half,
+    gap: Spacing.one,
     paddingVertical: Spacing.two,
-    borderRadius: Spacing.two,
+    borderRadius: Spacing.three,
   },
-  summaryCellActive: {
+  summaryColumnActive: {
     backgroundColor: '#2A2D31',
   },
-  summarySwatch: {
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+  summaryPlot: {
+    width: '64%',
+    height: 88,
+    justifyContent: 'flex-end',
+    // The baseline every bar grows from, visible even before any time is recorded.
+    borderBottomWidth: 2,
+    borderBottomColor: '#5A5F66',
+  },
+  summaryBar: {
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
   },
   summaryLabel: {
     color: '#D5D8DC',
